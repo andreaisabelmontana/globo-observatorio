@@ -1,22 +1,102 @@
-import {geoNaturalEarth1,geoPath} from 'd3-geo';
-import {feature} from 'topojson-client';
+import { geoNaturalEarth1, geoPath } from 'd3-geo';
+import type { KeyboardEvent } from 'react';
+import { feature } from 'topojson-client';
+import type { GeometryCollection, Topology } from 'topojson-specification';
 import world from 'world-atlas/countries-110m.json';
-import type {Topology,GeometryCollection} from 'topojson-specification';
-import {palette,chartPalette} from '../data/palette';
-import {format,partners} from '../data/cooperation';
-const topology=world as unknown as Topology<{countries:GeometryCollection}>;
-const allCountries=feature(topology,topology.objects.countries);
-const countries={...allCountries,features:allCountries.features.filter(f=>Number(f.id)!==10)};
-const projection=geoNaturalEarth1().fitExtent([[10,8],[510,252]],countries);
-const path=geoPath(projection);
-const positions:Record<string,[number,number]>={'Canadá':[-106,57],'España':[-3.7,40.4],'Alemania':[10.5,51.2],'Francia':[2.3,46.5],'Japón':[138,37],'Estados Unidos':[-100,39],'Brasil':[-50,-14],'México':[-102,23]};
-export default function WorldMap({active,onSelect,selected:highlighted='',values=[]}:{active:string[];values?:{name:string;value:number}[];selected?:string;onSelect:(country:string)=>void}){
- const maximum=Math.max(...values.map(v=>v.value),0);
- const intensity=(country:string)=>{const value=values.find(v=>v.name===country)?.value||0;return maximum?value/maximum:0};
- function selectOnKey(e:React.KeyboardEvent,country:string){if(e.key==='Enter'||e.key===' '){e.preventDefault();onSelect(country)}}
- return <svg viewBox="0 0 520 260" className="world" role="group" aria-label="Mapa de cooperación aprobada. El color aumenta con los recursos aprobados en millones de COP; seleccione uno para ver el detalle.">
- {countries.features.map((f,index)=>{const partner=partners.find(p=>Number(p.id)===Number(f.id)),enabled=!!partner&&active.includes(partner.country),isSelected=enabled&&partner.country===highlighted;return <path key={`${f.id??'country'}-${index}`} d={path(f)||''} style={{fill:enabled?chartPalette.map:'#293A50',fillOpacity:enabled?.22+.78*intensity(partner.country):1,stroke:isSelected?'#F9D248':'#0b2035',strokeWidth:isSelected?1.7:.65}} stroke="#0b2035" strokeWidth={.65} className={enabled?'map-country':''} role={enabled?'button':undefined} tabIndex={enabled?0:undefined} aria-label={enabled?`${partner.country}: ${format(values.find(v=>v.name===partner.country)?.value||0)} millones COP`:undefined} aria-pressed={enabled?isSelected:undefined} onKeyDown={e=>{if(enabled)selectOnKey(e,partner.country)}} onClick={()=>{if(enabled)onSelect(partner.country)}}><title>{`${partner?.country||String((f.properties as {name?:string})?.name||'')}${enabled?` · ${format(values.find(v=>v.name===partner?.country)?.value||0)} millones COP · demostración`:''}`}</title></path>})}
- {active.map(country=>{const point=positions[country]&&projection(positions[country]);if(!point)return null;return <g key={country} className="map-location" onClick={()=>onSelect(country)} aria-hidden="true"><circle cx={point[0]} cy={point[1]} r={country===highlighted?6:4} fill={country===highlighted?'#f9d248':chartPalette.map} stroke="#12374b" strokeWidth={1.2}/><circle cx={point[0]} cy={point[1]} r={country===highlighted?9:7} fill="none" stroke={palette.yellow} strokeOpacity={.65} strokeWidth={.8}/><title>{country} · ver cooperación</title></g>})}
- <circle cx={projection([-74.07,4.71])?.[0]} cy={projection([-74.07,4.71])?.[1]} r="3.4" fill="#ffd46a" stroke="#16364d" strokeWidth={1.2}><title>Bogotá · ciudad de origen</title></circle>
- </svg>
+import { countries } from '../data/cooperation';
+import { useText } from '../i18n';
+
+const antarctica = '010';
+const topology = world as unknown as Topology<{ countries: GeometryCollection }>;
+const shapes = feature(topology, topology.objects.countries);
+shapes.features = shapes.features.filter(f => f.id !== antarctica);
+const projection = geoNaturalEarth1().fitExtent(
+  [
+    [2, 2],
+    [718, 358],
+  ],
+  shapes,
+);
+const path = geoPath(projection);
+const [bogotaX, bogotaY] = projection([-74.07, 4.71])!;
+
+interface Props {
+  data: { key: string; value: number }[];
+  selected: string;
+  onSelect: (country: string) => void;
+}
+
+export default function WorldMap({ data, selected, onSelect }: Props) {
+  const t = useText();
+  const largest = Math.max(...data.map(d => d.value), 1);
+  const values = new Map(data.map(d => [d.key, d.value]));
+  const toggle = (code: string) => onSelect(code === selected ? '' : code);
+
+  return (
+    <div className="map">
+      <svg viewBox="0 0 720 360" role="group" aria-label={t.map}>
+        {shapes.features.map((shape, i) => {
+          const code = String(shape.id);
+          const value = values.get(code);
+          const d = path(shape) ?? '';
+          if (value === undefined) return <path key={i} d={d} className="land" />;
+          const label = `${t.countryName(code)}: ${t.number(value)} ${t.unit}`;
+          return (
+            <path
+              key={i}
+              d={d}
+              className="giver"
+              style={{ '--share': `${30 + 70 * Math.sqrt(value / largest)}%` } as React.CSSProperties}
+              data-dim={selected && selected !== code ? '' : undefined}
+              role="button"
+              tabIndex={0}
+              aria-pressed={code === selected}
+              aria-label={label}
+              onClick={() => toggle(code)}
+              onKeyDown={(e: KeyboardEvent) => {
+                if (e.key !== 'Enter' && e.key !== ' ') return;
+                e.preventDefault();
+                toggle(code);
+              }}
+            >
+              <title>{label}</title>
+            </path>
+          );
+        })}
+        {countries
+          .filter(([code]) => values.has(code))
+          .map(([code, ...at]) => {
+            const [x, y] = projection(at)!;
+            const width = 0.6 + 2.6 * (values.get(code)! / largest);
+            const lift = Math.min(90, Math.abs(x - bogotaX) * 0.3 + 14);
+            return (
+              <path
+                key={code}
+                className="route"
+                data-dim={selected && selected !== code ? '' : undefined}
+                strokeWidth={width}
+                d={`M${x},${y} Q${(x + bogotaX) / 2},${Math.min(y, bogotaY) - lift} ${bogotaX},${bogotaY}`}
+              />
+            );
+          })}
+        <circle cx={bogotaX} cy={bogotaY} r="5" className="home" />
+        <text x={bogotaX - 10} y={bogotaY + 5} className="home-label">
+          Bogotá
+        </text>
+      </svg>
+      <ul className="givers">
+        {data.slice(0, 9).map(({ key, value }) => (
+          <li key={key}>
+            <button aria-pressed={key === selected} onClick={() => toggle(key)}>
+              <span>{t.countryName(key)}</span>
+              <strong>{t.number(value)}</strong>
+            </button>
+          </li>
+        ))}
+      </ul>
+      <p className="scale">
+        {t.less} <i /> {t.more}
+      </p>
+    </div>
+  );
 }

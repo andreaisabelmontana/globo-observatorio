@@ -1,55 +1,208 @@
-import SourceBridge from './components/SourceBridge';
-import {buildCsvExport,csvText} from './data/csvExport';
-import {useEffect,useState} from 'react';
-import ExecutiveIndicators from './components/ExecutiveIndicators';
-import MapDetail from './components/MapDetail';
-import ExecutiveDashboard from './components/ExecutiveDashboard';
-import {goals} from './data/executive';
-import {Settings2,Printer,RefreshCw,Filter,Download,ChevronRight,ArrowUpRight,Check,Info,Globe,Search,ArrowUp,ArrowDown,RotateCcw} from 'lucide-react';
-import Layout from './components/Layout';import Widget from './components/Widget';import Modal from './components/Modal';import WorldMap from './components/WorldMap';import {Trend,HorizontalBars,IndicatorTrend} from './components/Charts';
-import {interactions,filterRows,summarize,group,variation,format,monthNames,sectors,partners,availableYears,periodLabel,cutoffYear,monthlySeries} from './data/cooperation';import type{Filters}from'./data/cooperation';
-import {indicators,dimensions,visibleIndicators,indicatorAudience} from './data/indicators';import type{Indicator}from'./data/indicators';
-const defaultWidgets=['alerts','map','partners','trend','instruments','entities','sectors','ods'];
-const widgetNames:Record<string,string>={alerts:'Alertas estratégicas',map:'Mapa mundial de cooperación',partners:'Top cooperantes',trend:'Tendencia',instruments:'Estado de instrumentos',entities:'Entidades más activas',sectors:'Cooperación por sector',ods:'ODS con mayor aporte'};
-function csvDownload(name:string,rows:(string|number)[][]){const csv=csvText(rows);const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}
-export default function App(){
- const[internal,setInternal]=useState(()=>new URLSearchParams(location.search).get('vista')==='interna');const[page,setPage]=useState(()=>new URLSearchParams(location.search).get('vista')==='interna'&&new URLSearchParams(location.search).get('seccion')==='puente'?'bridge':'dashboard');const[tab,setTab]=useState('executive');const[filters,setFilters]=useState<Filters>({year:2026,sector:'',country:''});const[mapFocus,setMapFocus]=useState('');const[showFilters,setShowFilters]=useState(false);const[status,setStatus]=useState('');const[modal,setModal]=useState<string|null>(null);const[selected,setSelected]=useState<Indicator|null>(null);const[search,setSearch]=useState('');const[dimension,setDimension]=useState('4');
- const[widgets,setWidgets]=useState<string[]>(()=>{try{const v=JSON.parse(localStorage.getItem('globo-widgets-v2')||'null');return Array.isArray(v)&&v.every(k=>defaultWidgets.includes(k))?v:defaultWidgets}catch{return defaultWidgets}});const[draft,setDraft]=useState(widgets);
- const rows=filterRows(interactions,filters),s=summarize(rows),previous=summarize(filterRows(interactions,{...filters,year:filters.year?filters.year-1:-1})),approved=s.approved;const pending=rows.filter(r=>r.status!=='Aprobada');const byCountry=group(approved,'country','count');const cutoff=`${cutoffYear(filters.year)}-10-31`;const expiring=approved.filter(r=>r.endDate&&r.endDate>=cutoff&&r.endDate<=`${cutoffYear(filters.year)}-11-30`);const expired=approved.filter(r=>r.endDate&&r.endDate<cutoff);const active=approved.filter(r=>r.endDate&&r.endDate>=cutoff);const noDate=approved.filter(r=>!r.endDate);const diff=filters.year?variation(approved.length,previous.approved.length):null;
- const navigate=(p:string)=>{setPage(!internal&&(p==='review'||p==='interactions'||p==='bridge')?'dashboard':p);setStatus('')};
- useEffect(()=>{const url=new URL(location.href);url.searchParams.set('vista',internal?'interna':'publica');history.replaceState(null,'',url)},[internal]);
- const[pdfBusy,setPdfBusy]=useState(false);
- async function exportPdf(){if(!internal){window.print();return}setPdfBusy(true);try{const {buildReportPdf}=await import('./data/reportPdf');const report=buildReportPdf({rows,filters,page,tab,indicators:selectedIndicators});report.save(`GLOBO_DEMO_${page==='dashboard'?tab:page}_${filters.year||'todos'}.pdf`);setStatus('Informe PDF con datos ficticios descargado. Incluye el periodo, los filtros y el alcance de cada sección.')}catch{setStatus('No se pudo generar el PDF. Intente de nuevo o use Imprimir en su navegador.')}finally{setPdfBusy(false)}}
- function info(id:number){const item=visibleIndicators(internal).find(i=>i.id===id);if(item)setSelected(item);else setModal('Definición del resumen de cooperación')}
- function exportData(){const result=buildCsvExport({rows,filters,page,tab,internal,indicators:selectedIndicators});csvDownload(result.filename,result.rows);setStatus('Archivo CSV descargado con los filtros y registros de esta vista.')}
+import { useEffect, useState } from 'react';
+import { Download, ExternalLink, Printer, RotateCcw } from 'lucide-react';
+import Indicators from './components/Indicators';
+import Overview from './components/Overview';
+import Records, { type RecordFilter } from './components/Records';
+import SourceCheck from './components/SourceCheck';
+import { countries, filterRows, interactions, sectors, years } from './data/cooperation';
+import type { Filters } from './data/cooperation';
+import { download } from './data/csv';
+import { TextContext, texts } from './i18n';
+import type { Lang } from './i18n';
 
- const kpis=[{label:'Cooperación movilizada',value:`COP ${format(s.financial+s.nonMonetary)}`,sub:'Millones · financiero + no monetario',info:16},{label:`Interacciones · ${periodLabel(filters.year)}`,value:format(internal?s.total:approved.length),sub:internal?`${approved.length} aprobadas · ${pending.length} en trámite`:'Únicamente registros aprobados',info:14},{label:'Países con cooperación',value:format(s.countries),sub:'Países distintos en registros aprobados',info:0},{label:'Cooperantes activos',value:format(s.partners),sub:'Aliados con interacción aprobada',info:12},{label:'Entidades con actividad',value:format(s.entities),sub:'Entidades con interacción aprobada',info:0}];
- const openDefinition=(text:string)=>{setModal(text)};
- function renderWidget(key:string){switch(key){
- case'alerts':return <Widget key={key} title={internal?'Alertas estratégicas':'Cooperación movilizada'} subtitle={internal?'Lo que necesita decisión':'Composición del valor reportado'} onInfo={()=>info(16)}>{internal?<><div className="alert-row"><span className="status-dot amber"/><div><strong>{pending.length} interacciones pendientes</strong><small>Revisión y diligenciamiento</small></div><button onClick={()=>navigate('review')} aria-label="Ver interacciones pendientes"><ChevronRight size={17}/></button></div><div className="alert-row"><span className="status-dot amber"/><div><strong>{expiring.length} instrumentos por vencer</strong><small>Dentro de los próximos 30 días</small></div></div><div className="alert-row"><span className="status-dot red"/><div><strong>{noDate.length} sin fecha de finalización</strong><small>Completar información para seguimiento</small></div></div><button className="text-link" onClick={()=>{setTab('management')}}>Ver seguimiento de registros <ArrowUpRight size={13}/></button></>:<><div className="resource-total">{format(s.financial+s.nonMonetary)}<small>millones de COP</small></div><HorizontalBars data={[{name:'Aporte financiero',value:Math.round(s.financial)},{name:'No monetario valorado',value:Math.round(s.nonMonetary)}]} color="#36B4BF"/><p className="muted">La valoración no monetaria no equivale a dinero desembolsado.</p></>}</Widget>;
- case'map':return <Widget key={key} title="Mapa mundial" subtitle={`${s.countries} países con cooperación`} onExpand={()=>setModal('map')}><WorldMap values={group(approved,'country')} active={byCountry.map(c=>c.name)} onSelect={country=>{setFilters({...filters,country});setShowFilters(true)}}/><div className="map-bottom"><span><i className="status-dot orange"/>País con cooperación</span><button className="orange-btn" onClick={()=>setModal('map')}><Globe size={13}/>Ver mapa detallado</button></div></Widget>;
- case'partners':return <Widget key={key} title="Top cooperantes" subtitle="Recursos movilizados" onInfo={()=>openDefinition('Ranking de cooperantes')}><HorizontalBars data={group(approved,'partner').slice(0,5)} money/></Widget>;
- case'trend':return <Widget key={key} title="Tendencia" subtitle={`Interacciones aprobadas mes a mes · ${periodLabel(filters.year)}`} onInfo={()=>info(14)}><Trend data={monthlySeries(approved,filters.year)}/><div className="comparison"><span>{diff===null?'Sin base para comparar':`${diff>=0?'+':''}${format(diff)} %`}</span><small>{diff===null?(filters.year?'Sin año anterior comparable':'Serie cronológica 2024–2026'):`frente a enero–octubre de ${filters.year-1}`}</small></div></Widget>;
- case'instruments':return <Widget key={key} title="Estado de instrumentos" subtitle={`Según fecha de finalización · corte 31/10/${cutoffYear(filters.year)}`} onInfo={()=>openDefinition('Estado de instrumentos')}><div className="instrument-list">{[{name:'Vigentes (más de 30 días)',value:active.length-expiring.length,color:'green'},{name:'Próximos a vencer (30 días)',value:expiring.length,color:'amber'},{name:'Vencidos',value:expired.length,color:'red'},{name:'Sin fecha fin',value:noDate.length,color:'gray'}].map(item=><div key={item.name}><span><i className={`status-dot ${item.color}`}/>{item.name}</span><strong>{item.value}</strong></div>)}</div><p className="muted">Categorías excluyentes. El vencimiento no determina el estado de aprobación.</p></Widget>;
- case'entities':return <Widget key={key} title="Entidades más activas" subtitle="Interacciones aprobadas" onInfo={()=>openDefinition('Actividad de las entidades')}><HorizontalBars data={group(approved,'entity','count').slice(0,5)} color="#94A3B8"/></Widget>;
- case'sectors':return <Widget key={key} title="Cooperación por sector" subtitle="Recursos movilizados" onInfo={()=>info(16)}><HorizontalBars data={group(approved,'sector')} color="#36B4BF" money/></Widget>;
- case'ods':return <Widget key={key} title="ODS con mayor aporte" subtitle={`${new Set(approved.map(r=>r.ods)).size} de 17 con registros asociados`} onInfo={()=>openDefinition('Asociación con ODS')}><div className="ods-list">{group(approved,'ods','count').slice(0,5).map((r,i)=><div key={r.name}><span style={{background:goals[Number(r.name)]?.color||'#19486A'}}>{r.name}</span><div><strong>ODS {r.name}</strong><small>{['Salud y bienestar','Educación de calidad','Igualdad de género','Ciudades sostenibles','Acción por el clima','Paz e instituciones','Alianzas'][[3,4,5,11,13,16,17].indexOf(Number(r.name))]}</small></div><b>{r.value}</b></div>)}</div><div className="unit-note">Interacciones asociadas · no mide impacto causal</div></Widget>;
- default:return null}}
- const audienceIndicators=visibleIndicators(internal);
- const selectedIndicators=audienceIndicators.filter(i=>(!dimension||i.dim===Number(dimension))&&i.name.toLocaleLowerCase('es').includes(search.toLocaleLowerCase('es')));
- if(page==='bridge'&&internal)return <Layout internal={internal} page={page} onNavigate={navigate}><SourceBridge/></Layout>;
- return <Layout internal={internal} page={page} onNavigate={navigate}><section className={`dashboard ${page==='dashboard'&&tab==='executive'?'executive-home':''}`}><div className="brief-toolbar"><div className="brief-location">{(tab!=='executive'||page!=='dashboard')&&<button className="text-link" onClick={()=>{setPage('dashboard');setTab('executive')}}>← Resumen ejecutivo</button>}<span>{filters.year?`Enero–octubre · corte 31 oct. ${filters.year}`:`Todos los años · 2024–2026 · corte 31 oct. 2026`}</span></div><div className="toolbar-actions"><div className="audience-switch" aria-label="Vista de demostración">{[false,true].map(v=><button key={String(v)} className={internal===v?'active':''} aria-pressed={internal===v} onClick={()=>{setInternal(v);setPage('dashboard');setTab('executive');setSelected(null);setDimension('')}}>{v?'Interna':'Pública'}</button>)}</div><label className="sr-only" htmlFor="year">Vigencia</label><select id="year" value={filters.year} onChange={e=>setFilters({...filters,year:Number(e.target.value)})}><option value={0}>Todos los años</option>{availableYears.map(y=><option key={y} value={y}>{y}</option>)}</select><button className="filter-btn" onClick={()=>setShowFilters(!showFilters)} aria-expanded={showFilters}><Filter size={14}/>Filtros{(filters.sector||filters.country)&&<i/>}</button><button className="outline-btn" onClick={exportPdf} disabled={pdfBusy}><Printer size={14}/>{pdfBusy?'Generando PDF…':internal?'Descargar PDF':'Imprimir / PDF'}</button><button className="outline-btn" aria-label="Descargar CSV" title="Descargar datos de esta vista" onClick={exportData}><Download size={15}/><span className="download-label">Descargar</span></button></div></div>
-  {showFilters&&<div className="filter-panel"><label>Sector<select value={filters.sector} onChange={e=>setFilters({...filters,sector:e.target.value})}><option value="">Todos los sectores</option>{sectors.map(v=><option key={v}>{v}</option>)}</select></label><label>País<select value={filters.country} onChange={e=>setFilters({...filters,country:e.target.value})}><option value="">Todos los países</option>{partners.map(p=><option key={p.id}>{p.country}</option>)}</select></label><button className="text-link" onClick={()=>setFilters({...filters,sector:'',country:''})}><RotateCcw size={13}/>Limpiar filtros</button><span className="muted">Filtros de registros de cooperación. Los indicadores de uso se filtran por vigencia.</span></div>}
- <div className={`live-status ${status?'shown':''}`} role="status" aria-live="polite">{status}</div>
- {page==='dashboard'&&tab==='executive'&&<ExecutiveDashboard internal={internal} rows={rows} historicalRows={filterRows(interactions,{...filters,year:0})} previous={filterRows(interactions,{...filters,year:filters.year?filters.year-1:-1})} filters={filters} onCountry={country=>{setFilters({...filters,country});setShowFilters(true)}} onNavigate={navigate} onTab={setTab} onInfo={()=>setModal('methodology')} onMap={country=>{setMapFocus(country||'');setModal('map')}} onIndicator={id=>setSelected(audienceIndicators.find(i=>i.id===id)||null)} onIndicators={d=>{setDimension(d<0?'':String(d));setTab('indicators')}}/>}
- {page==='dashboard'&&tab==='cooperation'&&<><section className="kpi-band" aria-label="Indicadores estratégicos"><div className="band-title"><strong>Visión estratégica de la internacionalización de Bogotá</strong><span>Periodo {periodLabel(filters.year)} · Datos de prueba</span></div><div className="kpi-grid">{kpis.map(k=><div className="kpi" key={k.label}><div><span>{k.label}</span><button className="icon-btn" aria-label={`Definición: ${k.label}`} onClick={()=>k.info?info(k.info):openDefinition(k.label)}><Info size={12}/></button></div><strong>{k.value}</strong><small>{k.sub}</small></div>)}</div></section>{approved.length===0?<div className="empty"><Search/><h2>Sin resultados para estos filtros</h2><p>No hay registros aprobados que coincidan. Pruebe otro sector o país.</p></div>:<div className="widget-grid">{widgets.map(renderWidget)}</div>}<div className="data-footnote"><Info size={12}/><span>Fuente: registros sintéticos del prototipo. Recursos en millones de COP; únicamente interacciones aprobadas. Un ID por interacción, sin sumar actualizaciones.</span><button className="text-link" onClick={()=>setModal('methodology')}>Criterios de cálculo</button></div></>}
- {page==='dashboard'&&tab==='management'&&<><div className="section-label"><h2>Seguimiento de la gestión</h2><p>Trámites, fechas y calidad del registro. Datos de demostración.</p></div><div className="management-strip">{['En diligenciamiento','Revisión CDRI','Revisión administrativa','Aprobada'].map((name,i)=><button key={name} onClick={()=>navigate(i===3?'interactions':'review')}><span className={`status-dot ${i===3?'green':'amber'}`}/><strong>{rows.filter(r=>r.status===name).length}</strong><small>{name}</small><ChevronRight size={15}/></button>)}</div><div className="widget-grid management">{renderWidget('alerts')}{renderWidget('instruments')}<Widget title="Movilización de recursos" subtitle="Cooperación financiera y no monetaria" onInfo={()=>info(16)}><HorizontalBars data={[{name:'Aporte financiero',value:Math.round(s.financial)},{name:'Aporte no monetario',value:Math.round(s.nonMonetary)}]} money color="#36B4BF"/><p className="muted">La valorización de asistencia técnica se informa por separado del efectivo.</p></Widget><Widget title="Calidad del registro" subtitle="Cobertura de información para seguimiento"><div className="resource-total">{approved.length?format((approved.length-noDate.length)/approved.length*100):'0'} %<small>Con fecha de finalización</small></div><p className="muted">{approved.length-noDate.length} de {approved.length} registros aprobados. No evalúa la calidad completa del registro.</p></Widget></div></>}
- {internal&&page==='dashboard'&&tab==='indicators'&&<ExecutiveIndicators rows={rows} year={filters.year} onSources={()=>setModal('methodology')}/>}
- {page!=='dashboard'&&<><div className="section-label"><h2>{page==='reports'?'Informe de cooperación':page==='review'?'Bandeja de revisión':'Gestión de interacciones'}</h2><p>Recreación de navegación de GLOBO 2.0. Registros de demostración, sin edición ni envío al sistema real.</p></div><div className="table-toolbar"><span>{page==='review'?pending.length:internal?rows.length:approved.length} registros · {periodLabel(filters.year)}</span><button className="outline-btn" onClick={exportData}><Download size={14}/>Descargar resumen CSV</button></div><div className="table-wrap"><table><thead><tr><th>ID de demostración</th><th>Sector</th><th>País</th><th>Instrumento</th><th>Estado</th><th>Millones COP</th></tr></thead><tbody>{(page==='review'?pending:internal?rows:approved).map(r=><tr key={r.id}><td>{r.id}</td><td>{r.sector}</td><td>{r.country}</td><td>{r.type}</td><td><span className={r.status==='Aprobada'?'badge approved':'badge pending'}>{r.status}</span></td><td className="numeric">{format(r.financial+r.nonMonetary)}</td></tr>)}</tbody></table>{(page==='review'?pending:internal?rows:approved).length===0&&<div className="empty">No hay registros que coincidan con los filtros.</div>}</div></>}
- {internal&&!(page==='dashboard'&&tab==='executive')&&<details className="detail-navigation"><summary>Consultar más información <ChevronRight size={14}/></summary><div><button onClick={()=>{setPage('dashboard');setTab('cooperation')}}><strong>Datos de cooperación</strong><span>Países, cooperantes, sectores y registros aprobados.</span></button>{internal&&<button onClick={()=>{setPage('dashboard');setTab('management')}}><strong>Revisión y calidad de datos</strong><span>Trámites pendientes y fechas. Herramientas del equipo gestor.</span></button>}<button onClick={()=>{setPage('dashboard');setTab('indicators');setDimension('')}}><strong>{internal?'Los 17 indicadores del documento':'Indicadores de consulta pública'}</strong><span>Definiciones, fuentes y evolución por dimensión.</span></button></div></details>}
- </section>
- {selected&&<Modal title={selected.name} onClose={()=>setSelected(null)}><span className="modal-tag">Indicador {selected.id} · {dimensions[selected.dim]}</span><dl><dt>¿Qué mide?</dt><dd>{selected.purpose}</dd><dt>Cálculo propuesto</dt><dd>{selected.formula}</dd><dt>Fuente requerida</dt><dd>{selected.source}</dd><dt>Visualización y uso</dt><dd>{selected.view}</dd><dt>Publicación propuesta</dt><dd>{indicatorAudience[selected.id].reason} Clasificación preliminar para revisión institucional.</dd><dt>Periodo y alcance</dt><dd>Enero–octubre · {periodLabel(filters.year)}. {selected.id===16?'En la tarjeta del resumen, este indicador se calcula con registros aprobados de demostración y aplica los filtros de sector y país. Los filtros de país y sector se aplican al valor calculado.':'Pendiente de fuente. No se presenta un resultado hasta contar con datos y metodología validados.'}</dd></dl><p className="modal-note">La definición operativa es una propuesta para revisión institucional. No supone que la fuente ya exista. No son cifras oficiales.</p></Modal>}
- {modal&&<Modal wide={modal==='map'} title={modal==='customize'?'Ordena y elige tus widgets':modal==='map'?'Mapa mundial de cooperación':modal==='methodology'?'Criterios de cálculo':modal} onClose={()=>setModal(null)}>{modal==='customize'?<><p className="muted">Personaliza esta copia del dashboard. Se guarda únicamente en este navegador.</p><div className="custom-list">{defaultWidgets.slice().sort((a,b)=>(draft.includes(a)?draft.indexOf(a):99)-(draft.includes(b)?draft.indexOf(b):99)).map(key=><div key={key}><label><input type="checkbox" checked={draft.includes(key)} onChange={e=>setDraft(e.target.checked?[...draft,key]:draft.filter(k=>k!==key))}/>{widgetNames[key]}</label><button className="icon-btn" aria-label={`Subir ${widgetNames[key]}`} disabled={draft.indexOf(key)<=0} onClick={()=>{const n=[...draft],i=n.indexOf(key);[n[i-1],n[i]]=[n[i],n[i-1]];setDraft(n)}}><ArrowUp size={14}/></button><button className="icon-btn" aria-label={`Bajar ${widgetNames[key]}`} disabled={!draft.includes(key)||draft.indexOf(key)===draft.length-1} onClick={()=>{const n=[...draft],i=n.indexOf(key);[n[i+1],n[i]]=[n[i],n[i+1]];setDraft(n)}}><ArrowDown size={14}/></button></div>)}</div><div className="modal-buttons"><button className="outline-btn" onClick={()=>setDraft(defaultWidgets)}>Restablecer</button><button className="orange-btn" onClick={()=>{setWidgets(draft);try{localStorage.setItem('globo-widgets-v2',JSON.stringify(draft))}catch{}setModal(null);setStatus('Distribución guardada en este navegador.')}}><Check size={15}/>Guardar</button></div></>:modal==='map'?<MapDetail rows={interactions} filters={filters} initialCountry={mapFocus||filters.country} onApply={country=>{setFilters({...filters,country});setShowFilters(!!country);setModal(null)}}/>:<><p>Este mock conserva la estructura visual del dashboard de GLOBO 2.0 e incorpora mejoras propuestas.</p><ul><li>Recursos: suma de aportes financieros y no monetarios de registros aprobados, en millones de COP.</li><li>Interacciones: IDs únicos. No se suman actualizaciones del mismo registro.</li><li>Países, cooperantes y entidades: valores distintos en los registros aprobados del filtro.</li><li>Vigencia: enero a octubre de cada año, con comparaciones de igual cobertura.</li><li>Instrumentos: categorías excluyentes al corte. ODS: asociación temática, sin atribuir impacto.</li><li>Las alertas y los trámites son ejemplos de seguimiento con registros de demostración.</li><li>Las fuentes y metodologías de los 17 indicadores requieren validación; algunas pueden estar ya disponibles en GLOBO.</li></ul><p className="modal-note">Toda la información es sintética. Prototipo ejecutivo sin autenticación ni conexión al backend de GLOBO.</p></>}</Modal>}
- </Layout>
+const pages = ['overview', 'indicators', 'records', 'matching'] as const;
+type Page = (typeof pages)[number];
+
+const start = new URLSearchParams(location.search);
+const browserLang = navigator.language.startsWith('es') ? 'es' : 'en';
+
+export default function App() {
+  const [lang, setLang] = useState<Lang>(() => {
+    const asked = start.get('lang');
+    return asked === 'en' || asked === 'es' ? asked : browserLang;
+  });
+  const [internal, setInternal] = useState(start.get('vista') === 'interna');
+  const [page, setPage] = useState<Page>(() => {
+    const asked = pages.find(p => p === start.get('page')) ?? 'overview';
+    return asked === 'matching' && start.get('vista') !== 'interna' ? 'overview' : asked;
+  });
+  const [filters, setFilters] = useState<Filters>({ year: 2026, sector: '', country: '' });
+  const [recordFilter, setRecordFilter] = useState<RecordFilter>('all');
+  const t = texts[lang];
+
+  useEffect(() => {
+    const url = new URL(location.href);
+    url.searchParams.set('vista', internal ? 'interna' : 'publica');
+    url.searchParams.set('lang', lang);
+    url.searchParams.set('page', page);
+    history.replaceState(null, '', url);
+    document.documentElement.lang = lang;
+    document.title = `${t.title} · ${t[page]}`;
+  }, [internal, lang, page, t]);
+
+  const change = (next: Partial<Filters>) => setFilters(now => ({ ...now, ...next }));
+
+  function switchView(next: boolean) {
+    setInternal(next);
+    setRecordFilter('all');
+    if (!next && page === 'matching') setPage('overview');
+  }
+
+  function openRecords(filter: RecordFilter) {
+    setRecordFilter(filter);
+    setPage('records');
+    scrollTo(0, 0);
+  }
+
+  function exportRows() {
+    const rows = filterRows(interactions, filters).filter(r => internal || r.status === 'approved');
+    download(`sample-cooperation-${filters.year || 'all'}.csv`, [
+      [
+        t.id,
+        t.year,
+        t.month,
+        t.country,
+        t.sector,
+        t.type,
+        t.status,
+        `${t.money} (${t.unit})`,
+        `${t.inKind} (${t.unit})`,
+      ],
+      ...rows.map(r => [
+        r.id,
+        r.year,
+        r.month,
+        t.countryName(r.country),
+        t.sectors[r.sector],
+        t.types[r.type],
+        t.statuses[r.status],
+        r.money,
+        r.inKind,
+      ]),
+    ]);
+  }
+
+  const countryOptions = countries
+    .map(([code]) => ({ code, name: t.countryName(code) }))
+    .sort((a, b) => a.name.localeCompare(b.name, lang));
+
+  return (
+    <TextContext value={t}>
+      <a className="skip" href="#main">
+        {t.skip}
+      </a>
+      <header className="top">
+        <div>
+          <h1>{t.title}</h1>
+          <p>{t.notice}</p>
+        </div>
+        <div className="top-actions">
+          <a href="https://github.com/andreaisabelmontana/globo-observatorio" target="_blank" rel="noreferrer">
+            {t.code} <ExternalLink size={14} aria-hidden="true" />
+          </a>
+          <div className="switch" role="group" aria-label="Language / Idioma">
+            {(['en', 'es'] as const).map(l => (
+              <button key={l} lang={l} aria-pressed={lang === l} onClick={() => setLang(l)}>
+                {l.toUpperCase()}
+              </button>
+            ))}
+          </div>
+        </div>
+      </header>
+
+      <div className="bar">
+        <nav aria-label={t.title}>
+          {pages
+            .filter(p => internal || p !== 'matching')
+            .map(p => (
+              <button key={p} aria-current={page === p ? 'page' : undefined} onClick={() => setPage(p)}>
+                {t[p]}
+              </button>
+            ))}
+        </nav>
+        <div className="view">
+          <span>{t.viewLabel}</span>
+          <div className="switch" role="group" aria-label={t.viewLabel}>
+            <button aria-pressed={!internal} onClick={() => switchView(false)}>
+              {t.publicView}
+            </button>
+            <button aria-pressed={internal} onClick={() => switchView(true)}>
+              {t.internalView}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <main id="main">
+        {page !== 'matching' && (
+          <div className="filters">
+            <label>
+              {t.year}
+              <select value={filters.year} onChange={e => change({ year: Number(e.target.value) })}>
+                {page !== 'indicators' && <option value={0}>{t.allYears}</option>}
+                {years.toReversed().map(y => (
+                  <option key={y}>{y}</option>
+                ))}
+              </select>
+            </label>
+            {page !== 'indicators' && (
+              <>
+                <label>
+                  {t.sector}
+                  <select value={filters.sector} onChange={e => change({ sector: e.target.value })}>
+                    <option value="">{t.allSectors}</option>
+                    {sectors.map(s => (
+                      <option key={s} value={s}>
+                        {t.sectors[s]}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  {t.country}
+                  <select value={filters.country} onChange={e => change({ country: e.target.value })}>
+                    <option value="">{t.allCountries}</option>
+                    {countryOptions.map(c => (
+                      <option key={c.code} value={c.code}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {(filters.sector || filters.country) && (
+                  <button className="quiet" onClick={() => change({ sector: '', country: '' })}>
+                    <RotateCcw size={15} aria-hidden="true" /> {t.clear}
+                  </button>
+                )}
+                <div className="filters-end">
+                  <button onClick={exportRows}>
+                    <Download size={15} aria-hidden="true" /> {t.csv}
+                  </button>
+                  <button onClick={() => print()}>
+                    <Printer size={15} aria-hidden="true" /> {t.print}
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        )}
+        {page === 'overview' && (
+          <Overview
+            filters={filters}
+            internal={internal}
+            onCountry={country => change({ country })}
+            onRecords={openRecords}
+          />
+        )}
+        {page === 'indicators' && <Indicators year={filters.year || 2026} internal={internal} />}
+        {page === 'records' && (
+          <Records filters={filters} internal={internal} filter={recordFilter} onFilter={setRecordFilter} />
+        )}
+        {page === 'matching' && <SourceCheck />}
+      </main>
+      <footer>
+        <p>{t.credit}</p>
+      </footer>
+    </TextContext>
+  );
 }
-
